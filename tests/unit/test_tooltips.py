@@ -317,6 +317,9 @@ def test_idle_handler_skips_modal_scan(tooltip_kv, cls, monkeypatch):
 
 def test_dispatcher_skips_idle_hit_tests_while_hovering():
     class _FakeHoverWidget:
+        parent = Window
+        show_tooltips = True
+
         def __init__(self, box):
             self.box = box
             self.hit_tests = 0
@@ -354,6 +357,70 @@ def test_dispatcher_skips_idle_hit_tests_while_hovering():
         dispatcher.unregister(idle)
         if dispatcher._bound:
             Window.unbind(mouse_pos=dispatcher._on_mouse_pos)
+
+
+@contextmanager
+def _isolated_dispatcher(*widgets):
+    dispatcher = _TooltipHoverDispatcher()
+    for widget in widgets:
+        dispatcher.register(widget)
+    try:
+        yield dispatcher
+    finally:
+        Window.unbind(mouse_pos=dispatcher._on_mouse_pos)
+
+
+def _count_hit_tests(monkeypatch):
+    tested = []
+    monkeypatch.setattr(
+        "carveracontroller.addons.tooltips.Tooltips._tooltip_pointer_over",
+        lambda widget, pos: tested.append(widget) or widget.collide_point(*pos),
+    )
+    return tested
+
+
+def test_dispatcher_skips_widgets_in_detached_tree(tooltip_kv, monkeypatch):
+    with tooltip_widget(ToolTipButton) as w, _isolated_dispatcher(w) as dispatcher:
+        host = w.parent
+        Window.remove_widget(host)  # like a closed popup: w keeps its parent
+        tested = _count_hit_tests(monkeypatch)
+        dispatcher.dispatch(Window, OVER_POS)
+        assert tested == []
+
+        Window.add_widget(host)
+        dispatcher.dispatch(Window, OVER_POS)
+        assert w._display_pending is True
+
+
+def test_dispatcher_skips_widgets_with_tooltips_off(tooltip_kv, monkeypatch):
+    with tooltip_widget(ToolTipButton) as w, _isolated_dispatcher(w) as dispatcher:
+        w.show_tooltips = False
+        tested = _count_hit_tests(monkeypatch)
+        dispatcher.dispatch(Window, OVER_POS)
+        assert tested == []
+
+
+def test_detached_widget_does_not_mask_visible_one(tooltip_kv):
+    with tooltip_widget(ToolTipButton) as ghost, tooltip_widget(ToolTipButton) as w:
+        ghost.size = (100, 100)
+        Window.remove_widget(ghost.parent)
+        with _isolated_dispatcher(ghost, w) as dispatcher:
+            dispatcher.dispatch(Window, (290, 290))  # over the ghost only
+            dispatcher.dispatch(Window, OVER_POS)  # over both
+            assert w._display_pending is True
+            assert ghost._display_pending is False
+
+
+def test_dispatcher_closes_tooltip_when_tree_detaches(tooltip_kv):
+    with tooltip_widget(ToolTipButton) as w, _isolated_dispatcher(w) as dispatcher:
+        dispatcher.dispatch(Window, OVER_POS)
+        Clock.tick()
+        Clock.tick()
+        assert w._tooltip.parent is Window
+
+        Window.remove_widget(w.parent)
+        dispatcher.dispatch(Window, OVER_POS)
+        assert w._tooltip.parent is None
 
 
 def test_thumb_idle_handler_skips_modal_scan(tooltip_kv, monkeypatch):

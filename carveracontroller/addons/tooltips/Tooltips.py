@@ -74,6 +74,29 @@ def _tooltip_pointer_over(widget, pos) -> bool:
         return False
 
 
+def _reachable_tooltip_widgets(widgets) -> list:
+    """Return the widgets that are on the Window and have tooltips enabled.
+
+    Widgets in closed popups and inactive tabs keep their ``parent``, so only a
+    walk to the root shows they are off screen. Siblings share ancestors, so
+    each ancestor is resolved once per call; ``get_root_window()`` on every
+    widget would cost about half as much as the hit-tests this avoids.
+    """
+    attached = {id(Window): True, id(None): False}
+
+    def is_attached(node) -> bool:
+        path = []
+        while id(node) not in attached:
+            path.append(id(node))
+            node = node.parent
+        result = attached[id(node)]
+        for node_id in path:
+            attached[node_id] = result
+        return result
+
+    return [widget for widget in widgets if widget.show_tooltips and is_attached(widget.parent)]
+
+
 class _TooltipHoverDispatcher:
     """Fan mouse motion out only to tooltip widgets that need it.
 
@@ -120,6 +143,10 @@ class _TooltipHoverDispatcher:
             is_active = getattr(widget, "tooltip_hover_is_active", None)
             if callable(is_active) and is_active():
                 notify(widget)
+
+        # Active widgets were notified above even if detached, so their tooltip
+        # still closes. Everything below only concerns widgets the user can see.
+        widgets = _reachable_tooltip_widgets(widgets)
 
         still_hovered = []
         left_previous = False
